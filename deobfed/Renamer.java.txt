@@ -1,0 +1,93 @@
+import org.objectweb.asm.*;
+import org.objectweb.asm.commons.*;
+import org.objectweb.asm.tree.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+
+public class Renamer {
+    static final String A = "q527e81cf23434ca6b9fac2a342d96ed9/qee5355f8485b42b29ed87bc9e7ba8650/";
+    static final String AP = "q527e81cf23434ca6b9fac2a342d96ed9/qee5355f8485b42b29ed87bc9e7ba8650/q9c1016a7aaf841d094528452b411cf00/";
+    static final String O = "orchard/deobf/";
+    static final String P = A + "q9c1016a7aaf841d094528452b411cf00";
+
+    static String baseName(String desc) {
+        if (desc.endsWith(")Ljava/lang/String;")) return "decryptString_";
+        if (desc.endsWith(")I") || desc.endsWith(")J")) return "decryptInt_";
+        return "helper_";
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path in = Paths.get(args[0]);
+        Path out = Paths.get(args[1]);
+        Map<String,String> cm = new LinkedHashMap<>();
+        cm.put(P + "aa", O + "util/CryptoHelpers");
+        cm.put(P + "aaa", O + "loader/ModRegistrar");
+        cm.put(P + "aab", O + "loader/ModContainerPatcher");
+        cm.put(P + "ab", O + "loader/ModMetadataProxy");
+        cm.put(P + "aba", O + "util/ArchiveUtils");
+        cm.put(P + "abb", O + "util/StringCipher");
+        cm.put(P + "b", O + "launch/LaunchChecks");
+        cm.put(P + "ba", O + "loader/PatchedModContainer");
+        cm.put(P + "baa", O + "OrchardLanguageAdapter");
+        cm.put(P + "bb", O + "native/NativeLibraryInstaller");
+        String[] lz = {"LzmaInputStream","Subcoder","RangeDecoder","LiteralDecoder","LiteralDecoderBase","LenDecoder","LenDecoderBase","SubcoderState","OutWindow","LzmaDecoder","LzmaDecoderBase","LzmaState","RangeDecoderBase"};
+        for (int i = 0; i < lz.length; i++) cm.put(AP + "q0dfd066b" + String.valueOf(i), O + "util/lzma/" + lz[i]);
+        // classes kept under their obfuscated names (JNI binding): A/a, A/bab
+        Map<String,String> remap = new LinkedHashMap<>(cm);
+
+        List<Path> files = new ArrayList<>();
+        try (var s = Files.walk(in)) { s.filter(p -> p.toString().endsWith(".class")).forEach(files::add); }
+        Collections.sort(files);
+        Map<String,Integer> methodCounters = new HashMap<>();
+        Map<String,Integer> fieldCounters = new HashMap<>();
+        int mRen = 0, fRen = 0;
+        for (Path p : files) {
+            byte[] bytes = Files.readAllBytes(p);
+            ClassReader cr = new ClassReader(bytes);
+            ClassNode cn = new ClassNode();
+            cr.accept(cn, 0);
+            boolean hasNative = cn.methods.stream().anyMatch(m -> (m.access & Opcodes.ACC_NATIVE) != 0);
+            for (FieldNode f : cn.fields) {
+                if (Boolean.getBoolean("nofields")) break;
+                if ((f.access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED)) != Opcodes.ACC_PRIVATE) continue;
+                if (!f.name.matches("[a-z]{1,4}[0-9]*")) continue;
+                int n = fieldCounters.merge(cn.name, 1, Integer::sum);
+                remap.put(cn.name + "." + f.name + " " + f.desc, "field_" + n);
+                fRen++;
+            }
+            if (!hasNative && !Boolean.getBoolean("nomethods")) {
+                for (MethodNode m : cn.methods) {
+                    if ((m.access & Opcodes.ACC_PRIVATE) == 0 || (m.access & Opcodes.ACC_STATIC) == 0) continue;
+                    if (m.name.startsWith("<")) continue;
+                    if (!m.name.matches("[a-z]{1,4}[0-9]*")) continue;
+                    int n = methodCounters.merge(cn.name, 1, Integer::sum);
+                    String base = baseName(m.desc);
+                    remap.put(cn.name + "." + m.name + " " + m.desc, base + n);
+                    mRen++;
+                }
+            }
+        }
+        if (Boolean.getBoolean("noclass")) remap.keySet().removeIf(k -> !k.contains(" "));
+        SimpleRemapper remapper = new SimpleRemapper(remap);
+        int classes = 0;
+        for (Path p : files) {
+            String rel = in.relativize(p).toString().replace('\\','/');
+            String newRel = remap.getOrDefault(rel.substring(0, rel.length() - 6), rel.substring(0, rel.length() - 6)) + ".class";
+            ClassReader cr = new ClassReader(Files.readAllBytes(p));
+            ClassWriter cw = new ClassWriter(0);
+            cr.accept(new ClassRemapper(cw, remapper), 0);
+            Path target = out.resolve(newRel);
+            Files.createDirectories(target.getParent());
+            Files.write(target, cw.toByteArray());
+            classes++;
+        }
+        System.out.println("rewrote " + classes + " classes; renamed " + mRen + " methods, " + fRen + " fields");
+        try (PrintWriter w = new PrintWriter("classmap.txt")) {
+            for (var e : cm.entrySet()) w.println(e.getKey() + " -> " + e.getValue());
+        }
+        try (PrintWriter w = new PrintWriter("membermap.txt")) {
+            for (var e : remap.entrySet()) if (e.getKey().contains(" ")) w.println(e.getKey() + " -> " + e.getValue());
+        }
+    }
+}

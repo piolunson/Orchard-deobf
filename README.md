@@ -15,6 +15,7 @@ downloads/    - original.jar (oryginał) i rebuilt.jar (wersja zdeobfuskowana)
 native/       - 6 bibliotek natywnych wyciągniętych z r/qc6e0b050db66c8d9.dat
                 (ELF/Mach-O/PE) + opis, co robią
 strings/      - stringi odzyskane z pamięci + opis schematu szyfrowania
+prompts/      - 48 promptów systemowych odtwarzających ten obfuskator krok po kroku
 ```
 
 Do tego w `deobfed/`:

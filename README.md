@@ -12,6 +12,9 @@ decompiled/   - źródła z dekompilatora (Vineflower), oryginalne nazwy klas
 deobfed/      - źródła czytelne: nazwy klas/pakietów nadane od funkcji,
                 przemianowane prywatne pola i metody + mapy zmian
 downloads/    - original.jar (oryginał) i rebuilt.jar (wersja zdeobfuskowana)
+native/       - 6 bibliotek natywnych wyciągniętych z r/qc6e0b050db66c8d9.dat
+                (ELF/Mach-O/PE) + opis, co robią
+strings/      - stringi odzyskane z pamięci + opis schematu szyfrowania
 ```
 
 Do tego w `deobfed/`:
@@ -136,3 +139,33 @@ Pełny skrypt/narzędzie: `deobfed/Renamer.java.txt` (wymaga `asm`, `asm-tree`, 
 
 Materiał edukacyjny (analiza obfuskacji, RE). Kod i zasoby należą do ich autorów;
 repozytorium nie jest powiązane z autorem Orchard Client.
+
+## Natywki (`native/`)
+
+`r/qc6e0b050db66c8d9.dat` to nie jeden plik, a **strumień LZMA2** (158 490 B → 1 112 587 B),
+z którego `r/qc6e0b050db66c8d9.idx` wycina sześć bibliotek: Windows x64/ARM64 (PE32+),
+macOS x64/ARM64 (Mach-O), Linux x64/ARM64 (ELF PIE, stripped). Wyciągnięte kodem samego
+moda (klasa `q0dfd066b0` jako `InputStream`) – leżą w `native/`, opis w `native/README.md`.
+
+Biblioteka eksportuje **jeden** symbol – `Java_..._cf00a_q0dfd066bL` – 29-bajtowy stub,
+który woła `JNIEnv->RegisterNatives` z 7 metodami z `.data`:
+
+| metoda | rola |
+|---|---|
+| `a(II)I`, `aa(IJ)J`, `ba(IJ)I`, `bb(IJ)I` | zaciemniona arytmetyka (mirror funkcji javowych, m.in. w `...cf00bab`) |
+| `aaa(IIC)String`, `b(II)String` | deszyfratory stringów – klucz z `getStackTrace()[1]` (klasa + metoda wywołująca) |
+| `ab(Path)V` | otwiera własny JAR jako `ZipFile` i chodzi po wpisach (`entries`, `getSize`, `endsWith`) |
+
+W natywkach **nie ma** żadnych wywołań sieciowych ani `exec`/`dlopen` – cały ruch
+(np. `https://auth.blissffa.net`) jest w Javie.
+
+## Stringi (`strings/`)
+
+Schemat: szyfrogramy w `static final String[]`, deszyfrują 62 metody javowe + 2 natywki,
+a klucz to `(hashCode(klasa) ^ hashCode(metoda)) >> 16 ^ stała` **wywołującego** –
+dlatego zmiana nazw klas/metod psuje deszyfrowanie (patrz wyżej).
+
+Udało się odzyskać 22 stringi, które mod odszyfrował już w `<clinit>` – m.in. endpoint
+`/api/free/v1/client/`, znacznik `.v1s0r`, wzorce `[a-f0-9]{64}`,
+`"payload"\s*:\s*"..."`, ścieżkę pliku licencji na macOS i listę `getAuthors…getVersion`.
+Pełna lista i opis ograniczeń: `strings/README.md`, `strings/recovered_strings.txt`.
